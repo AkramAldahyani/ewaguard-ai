@@ -43,6 +43,16 @@ try {
     Write-Step 'cloudflared service installed; clipboard cleared.'
   }
   Set-Service -Name cloudflared -StartupType Automatic
+  # QUIC (UDP) tunnel connections kept dropping on this network (Cloudflare error 530); HTTP/2 over TCP
+  # is steadier. Also keep a log so the reason for any future drop is visible.
+  $environment = @('TUNNEL_TRANSPORT_PROTOCOL=http2', "TUNNEL_LOGFILE=$(Join-Path $logDir 'cloudflared.log')", 'TUNNEL_LOGLEVEL=info')
+  $serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\cloudflared'
+  $current = (Get-ItemProperty -Path $serviceKey -Name Environment -ErrorAction SilentlyContinue).Environment
+  if ((@($current) -join '|') -ne ($environment -join '|')) {
+    Set-ItemProperty -Path $serviceKey -Name Environment -Type MultiString -Value $environment
+    if ((Get-Service -Name cloudflared).Status -eq 'Running') { Restart-Service -Name cloudflared }
+    Write-Step 'cloudflared set to HTTP/2 with logging to logs\cloudflared.log.'
+  }
   if ((Get-Service -Name cloudflared).Status -ne 'Running') { Start-Service -Name cloudflared }
   Write-Step ('cloudflared service: {0}, {1}.' -f (Get-Service cloudflared).Status, (Get-Service cloudflared).StartType)
 

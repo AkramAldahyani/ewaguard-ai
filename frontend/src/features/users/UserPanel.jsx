@@ -550,7 +550,11 @@ function AccountForm({ user, options, onClose, onSaved, setBusy, onReload }) {
           <Field
             id="user-employee-id"
             label="Employee ID"
-            hint="Optional. Separate from the internal user ID."
+            hint={
+              user
+                ? 'Optional. Separate from the internal user ID.'
+                : 'Leave blank to assign the next ID automatically (EMP-0001, EMP-0002, …).'
+            }
             error={errors.employeeIdentifier}
           >
             {(props) => (
@@ -559,7 +563,7 @@ function AccountForm({ user, options, onClose, onSaved, setBusy, onReload }) {
                 name="employeeIdentifier"
                 autoComplete="off"
                 maxLength={80}
-                placeholder="e.g. EWA-1042"
+                placeholder={user ? 'e.g. EMP-0042' : 'Assigned automatically'}
                 value={draft.employeeIdentifier}
                 onChange={(event) => set('employeeIdentifier', event.target.value)}
               />

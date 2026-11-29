@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from '../auth/auth-service.js';
 import { fail, fields, userId, passwordInput, setupTokenInput } from './user-policy.js';
-import { accountSelect, audit, authorizeMutation } from './user-service.js';
+import { accountSelect, audit, authorizeMutation, nextEmployeeIdentifier } from './user-service.js';
 
 // Shareable self-registration links. Anyone holding an unexpired link can create one employee
 // account, so every link is bounded: administrator-issued behind a recent MFA sign-in, hashed at
@@ -201,6 +201,7 @@ export function createInviteService(database, config = {}) {
             firstName: input.firstName,
             lastName: input.lastName,
             email: input.email,
+            employeeIdentifier: await nextEmployeeIdentifier(tx),
             passwordHash,
             status: 'ACTIVE',
             departmentId: invite.departmentId,

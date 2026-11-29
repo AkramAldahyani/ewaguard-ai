@@ -76,18 +76,16 @@ export async function authorizeMutation(tx, auth) {
   ) {
     fail(403, 'USER_ACCESS_DENIED', 'Your administrator session is no longer valid. Sign in again.');
   }
-  if (
-    !Number.isFinite(auth.authenticatedAt) ||
-    Date.now() - auth.authenticatedAt * 1000 > 5 * 60_000 ||
-    auth.authenticatedAt * 1000 > Date.now() + 1000
-  ) {
-    fail(
-      403,
-      'USER_REAUTH_REQUIRED',
-      'Sign in again with MFA before changing accounts. A sign-in within the last five minutes is required.',
-    );
-  }
+  // The MFA-verified session (bounded by JWT_ACCESS_TTL_SECONDS) is sufficient; no extra recent-sign-in step.
   return actor;
+}
+// Next sequential EMP-0001 style ID, counting retained deleted accounts because IDs are never reused.
+// Callers must hold the directory advisory lock (194731, 1) so two new accounts cannot take the same number.
+export async function nextEmployeeIdentifier(tx) {
+  const [{ last }] = await tx.$queryRaw`
+    SELECT COALESCE(MAX(substring("employeeIdentifier" FROM '^EMP-([0-9]{1,9})$')::int), 0)::int AS last
+      FROM users`;
+  return `EMP-${String(last + 1).padStart(4, '0')}`;
 }
 async function uniqueIdentity(tx, data, id) {
   for (const [field, code, label] of [
@@ -214,6 +212,7 @@ export function createUserService(database, config = {}) {
         setup = manualSetup && data.status === 'INVITED' ? newSetup() : null;
       return database.$transaction(async (tx) => {
         const actor = await authorizeMutation(tx, auth);
+        data.employeeIdentifier ||= await nextEmployeeIdentifier(tx);
         await uniqueIdentity(tx, data);
         const user = await tx.user.create({
           data: {

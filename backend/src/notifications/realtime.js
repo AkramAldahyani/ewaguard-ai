@@ -1,8 +1,31 @@
 import { Server } from 'socket.io';
 import cookieParser from 'cookie-parser';
+import ipaddr from 'ipaddr.js';
 import { authCookie } from '../auth/auth-token.js';
 import { authenticateSession } from '../auth/session.js';
 import { notificationScope } from './notification-service.js';
+
+function isLoopback(address) {
+  try {
+    return ipaddr.process(address).range() === 'loopback';
+  } catch {
+    return false;
+  }
+}
+
+// Behind the same-host proxy every handshake arrives from loopback. Like Express with trust proxy
+// 'loopback', take the rightmost forwarded address that is not loopback, so visitors do not share one
+// handshake limit. Without TRUSTED_PROXY=loopback, forwarded headers are ignored and cannot evade it.
+export function handshakeAddress(req, trustedProxy) {
+  let address = req.socket.remoteAddress ?? '';
+  if (trustedProxy !== 'loopback') return address;
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  while (isLoopback(address) && forwarded.length) address = forwarded.pop();
+  return address;
+}
 
 // Signals invalidate authorized REST views; no evidence, note text, or token is emitted.
 export function attachRealtime(server, { database, config, pollIntervalMs = 5000 }) {
@@ -21,7 +44,7 @@ export function attachRealtime(server, { database, config, pollIntervalMs = 5000
     allowRequest(req, done) {
       const now = Date.now();
       for (const [key, value] of attempts) if (value.until <= now) attempts.delete(key);
-      const address = req.socket.remoteAddress;
+      const address = handshakeAddress(req, config.trustedProxy);
       const attempt = attempts.get(address) ?? { count: 0, until: now + 60000 };
       const allowed =
         config.trustedOrigins.includes(req.headers.origin) &&

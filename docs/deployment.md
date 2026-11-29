@@ -73,9 +73,18 @@ asleep, visitors see a Cloudflare error page. The link itself never changes.
 | Publish frontend changes | `npm run build`. Caddy serves the new files immediately; no restart. |
 | Publish backend changes or edit `.env.production` | In an **administrator** PowerShell: `deploy\windows\restart-site.ps1 -Part Backend` |
 | Change the Caddyfile | Administrator PowerShell: `deploy\windows\restart-site.ps1 -Part Caddy` |
-| See what happened | Read `logs\backend.log` and `logs\caddy.log` |
+| See what happened | Read `logs\backend.log`, `logs\caddy.log` and `logs\cloudflared.log` |
 | Check the tunnel | Cloudflare dashboard → Networking → Tunnels → `ewaguard` (should be *Healthy*) |
 | Take the site offline | Administrator PowerShell: `Stop-Service cloudflared` (start it again with `Start-Service cloudflared`) |
+
+## Tunnel connection
+
+cloudflared uses **HTTP/2 over TCP** (`TUNNEL_TRANSPORT_PROTOCOL=http2` in the
+service's environment, set by `install-autostart.ps1`). The default, QUIC over
+UDP, kept dropping on this network. Visitors then saw Cloudflare error 530, and
+the app showed "Reconnecting — live updates interrupted". Each line
+`Registered tunnel connection` in `logs\cloudflared.log` is a connection being
+(re)made. Four at start-up is normal; more later means the tunnel dropped.
 
 `Stop-ScheduledTask` alone is not enough to restart a part: it ends only the
 task's `cmd` wrapper and leaves Caddy or Node running. Use `restart-site.ps1`.
@@ -88,6 +97,8 @@ task's `cmd` wrapper and leaves Caddy or Node running. Use `restart-site.ps1`.
   `install-autostart.ps1` again after `cloudflared service uninstall`.
 - Caddy trusts forwarded headers only from `127.0.0.1` (cloudflared), and the
   backend trusts them only from Caddy, so visitors cannot fake their address.
+  Both the sign-in limit and the live-update connection limit (30 new
+  connections per visitor per minute) count each visitor separately.
 - Static pages get a strict Content-Security-Policy, HSTS, `nosniff`,
   `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. API responses keep
   the backend's own Helmet headers.

@@ -196,6 +196,17 @@ test('user lifecycle: real database provisioning, search, sessions, updates, ret
     },
   );
   assert.ok(created, 'Provisioning must succeed before dependent lifecycle checks.');
+  await t.test('accounts created without an employee ID get the next sequential EMP number', async () => {
+    const number = (value) => Number(/^EMP-(\d+)$/.exec(value)?.[1]);
+    const first = await create({ ...f.input(), employeeIdentifier: null });
+    const second = await create({ ...f.input(), employeeIdentifier: '' });
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.match(first.data.user.employeeIdentifier, /^EMP-\d{4,}$/);
+    assert.equal(number(second.data.user.employeeIdentifier), number(first.data.user.employeeIdentifier) + 1);
+    const manual = await create({ ...f.input(), employeeIdentifier: 'emp-manual-7' });
+    assert.equal(manual.data.user.employeeIdentifier, 'EMP-MANUAL-7');
+  });
   await t.test('duplicate identities are case-insensitively rejected; database enforces uniqueness', async () => {
     assert.equal(
       (await create({ ...f.input(), email: created.email.toUpperCase() })).data.error.code,
@@ -680,7 +691,7 @@ test('user administration: authorization, privileged role changes and concurrent
       403,
     );
   });
-  await t.test('mutation requires recent MFA sign-in; malformed filters and bodies fail safely', async () => {
+  await t.test('an MFA session signed in earlier may still change accounts; malformed input fails safely', async () => {
     const token = jwt.sign(
       { version: 0, mfa: admin.mfaEnabledAt.toISOString(), iat: Math.floor(Date.now() / 1000) - 360 },
       f.config.jwtSecret,
@@ -693,10 +704,17 @@ test('user administration: authorization, privileged role changes and concurrent
         expiresIn: 900,
       },
     );
+    // A stale version proves authorization passed (the conflict is checked afterwards) without changing data.
     assert.equal(
-      (await write(employee.id, 'update', { firstName: 'Blocked' }, { auth: `${authCookie(f.config).name}=${token}` }))
-        .data.error.code,
-      'USER_REAUTH_REQUIRED',
+      (
+        await write(
+          employee.id,
+          'update',
+          { firstName: 'Allowed', expectedUpdatedAt: '2000-01-01T00:00:00.000Z' },
+          { auth: `${authCookie(f.config).name}=${token}` },
+        )
+      ).data.error.code,
+      'USER_CONFLICT',
     );
     for (const query of [
       'page=0',
@@ -815,8 +833,15 @@ test('demo issuance authorization, validation, confirmation and ineligible targe
     },
   );
   assert.equal(
-    (await f.write(id, 'setup', {}, { auth: `${authCookie(f.config).name}=${oldAuth}` })).data.error.code,
-    'USER_REAUTH_REQUIRED',
+    (
+      await f.write(
+        id,
+        'setup',
+        { expectedUpdatedAt: '2000-01-01T00:00:00.000Z' },
+        { auth: `${authCookie(f.config).name}=${oldAuth}` },
+      )
+    ).data.error.code,
+    'USER_CONFLICT',
   );
   const validated = await validate(token);
   assert.deepEqual(validated.data, { valid: true });

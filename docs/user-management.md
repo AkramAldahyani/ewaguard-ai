@@ -10,7 +10,8 @@ backed by real database records; nothing is mocked.
 ## Who can do what
 
 - Only an `IT_SECURITY_ADMIN` with completed MFA can use these features.
-- **Any change** (create, edit, status, role, delete) also requires that the administrator signed in **within the last 5 minutes**. If not, the API returns `USER_REAUTH_REQUIRED`; sign out and sign in again with MFA.
+- **Any change** (create, edit, status, role, delete) runs inside the administrator's MFA-verified session. That session ends after `JWT_ACCESS_TTL_SECONDS` (30 minutes by default) or on sign-out. A revoked or expired session gets `USER_ACCESS_DENIED`; sign out and sign in again with MFA.
+- **Employee IDs** are assigned automatically to new accounts (administrator-created and invite sign-ups) as the next number in `EMP-0001`, `EMP-0002`, …. Numbers are never reused, including those of deleted accounts. An administrator may still type a specific ID when creating or editing an account.
 - An administrator **cannot** disable, delete or change the role of their own account.
 - The last active, MFA-enrolled administrator cannot be removed or demoted, so the system can never be left without an administrator. A database lock makes this safe even if two administrators act at the same time.
 

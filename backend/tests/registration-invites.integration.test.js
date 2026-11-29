@@ -191,6 +191,7 @@ test('invite links: issuance, public self-registration, limits, revocation and a
       ['ACTIVE', 'EMPLOYEE', f.department.id, null],
     );
     assert.notEqual(user.passwordHash, body.password);
+    assert.match(user.employeeIdentifier, /^EMP-\d{4,}$/);
     assert.equal((await db.registrationInvite.findUniqueOrThrow({ where: { id: inviteId } })).useCount, 1);
     const login = await request('/api/auth/login', {
       actor: null,
