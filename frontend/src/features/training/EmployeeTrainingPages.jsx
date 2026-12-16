@@ -17,6 +17,20 @@ import { EmployeeQuizPanel } from './EmployeeQuizPanel.jsx';
 import { CourseCertificateLink } from '../certificates/CourseCertificateLink.jsx';
 
 const api = createTrainingApi(false);
+// Progress is stored on the server, so returning to a course reopens it where the employee left off.
+function welcomeBack({ assignment, contentAvailable }) {
+  const progress = assignment.progress;
+  if (!contentAvailable || progress?.status !== 'IN_PROGRESS') return '';
+  if (progress.materialCompletedAt)
+    return assignment.training.requiresQuiz
+      ? 'Welcome back. You have finished the reading; continue with the assessment below.'
+      : '';
+  const sections = assignment.training.content?.sections ?? [];
+  const next = nextSection(assignment);
+  return next > 0
+    ? `Welcome back. Continuing from section ${next + 1} of ${sections.length}: ${sections[next].title}.`
+    : '';
+}
 export function EmployeeTrainingListPage() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
@@ -143,7 +157,7 @@ export function EmployeeTrainingDetailPage() {
           const next = nextSection(response.assignment);
           setActive(next >= 0 ? next : Math.max(0, (response.assignment.training.content?.sections?.length ?? 1) - 1));
         }
-        return true;
+        return response;
       } catch (failure) {
         if (failure.name !== 'AbortError') {
           setError(trainingError(failure));
@@ -159,7 +173,11 @@ export function EmployeeTrainingDetailPage() {
   useEffect(() => {
     const controller = new AbortController();
     void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) void load(true, controller.signal);
+      if (controller.signal.aborted) return;
+      void load(true, controller.signal).then((response) => {
+        const message = response && !controller.signal.aborted ? welcomeBack(response) : '';
+        if (message) setNotice(message);
+      });
     });
     return () => controller.abort();
   }, [load]);

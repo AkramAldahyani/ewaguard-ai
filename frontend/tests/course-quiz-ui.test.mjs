@@ -349,6 +349,66 @@ test('Phase 11B2 quiz React workflows with mocked authenticated APIs', async (t)
     await screen.findByText('Assessment passed');
   });
 
+  await t.test('resume restores saved answers and autosaves new selections, including on leaving', async () => {
+    const saves = [];
+    globalThis.fetch = async (path, request = {}) => {
+      if (path === `/api/training/${assignmentId}/quiz` && !request.method)
+        return reply({
+          available: true,
+          reason: null,
+          quiz: employeeQuiz(),
+          attempts: [summary()],
+          attemptsRemaining: 1,
+          passingPercent: 80,
+          savedAnswerCount: 1,
+        });
+      if (path.endsWith('/quiz/attempts') && request.method === 'POST')
+        return reply({
+          attempt: summary(),
+          quiz: employeeQuiz(),
+          savedAnswers: [{ questionId: q1, selectedOptionId: options[0] }],
+        });
+      if (path === `/api/training/${assignmentId}/quiz/attempts/${attemptId}/progress`) {
+        saves.push({ body: JSON.parse(request.body), keepalive: request.keepalive });
+        return reply({ attemptId, answeredCount: saves.at(-1).body.answers.length, savedAt: time });
+      }
+      throw new Error(`Unexpected ${path}`);
+    };
+    const view = render(createElement(EmployeeQuizPanel, { assignmentId }));
+    await screen.findByText(/attempt in progress with 1 of 2 answers saved/);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume assessment' }));
+    // Reopens at the first unanswered question with the saved selection restored.
+    await screen.findByText('Is this safe?');
+    assert.match(document.body.textContent, /1 of 2 saved answer was restored/);
+    fireEvent.click(screen.getByLabelText('False'));
+    await waitFor(() => assert.equal(saves.length, 1), { timeout: 3000 });
+    assert.deepEqual(saves[0], {
+      body: {
+        answers: [
+          { questionId: q1, selectedOptionId: options[0] },
+          { questionId: q2, selectedOptionId: options[3] },
+        ],
+      },
+      keepalive: false,
+    });
+    await screen.findByText(/Answers saved/);
+    fireEvent.click(screen.getByRole('button', { name: /Previous question/ }));
+    assert.equal(screen.getByLabelText('Report it').checked, true);
+    fireEvent.click(screen.getByLabelText('Ignore it'));
+    // Leaving before the debounce fires still sends the latest selection.
+    view.unmount();
+    await waitFor(() => assert.equal(saves.length, 2));
+    assert.deepEqual(saves[1], {
+      body: {
+        answers: [
+          { questionId: q1, selectedOptionId: options[1] },
+          { questionId: q2, selectedOptionId: options[3] },
+        ],
+      },
+      keepalive: true,
+    });
+  });
+
   await t.test('submission failure preserves selected answers for retry', async () => {
     globalThis.fetch = async (path, request = {}) => {
       if (path === `/api/training/${assignmentId}/quiz` && !request.method)

@@ -45,6 +45,13 @@ export function createTrainingApi(admin = false, request = apiRequest) {
           post(`${path(id)}/sections`, { sectionKey, acknowledged: true }, signal),
         quiz: (id, signal) => get(`${path(id)}/quiz`, {}, signal),
         startQuiz: (id, signal) => post(`${path(id)}/quiz/attempts`, {}, signal),
+        saveQuizProgress: (id, attemptId, answers, { keepalive = false } = {}) =>
+          request(`${path(id)}/quiz/attempts/${encodeURIComponent(attemptId)}/progress`, {
+            method: 'POST',
+            body: JSON.stringify({ answers }),
+            cache: 'no-store',
+            keepalive,
+          }),
         submitQuiz: (id, attemptId, answers, signal) =>
           post(`${path(id)}/quiz/attempts/${encodeURIComponent(attemptId)}/submit`, { answers }, signal),
         quizResult: (id, attemptId, signal) =>

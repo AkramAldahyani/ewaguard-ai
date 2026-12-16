@@ -89,7 +89,40 @@ export function monthlyError(error) {
       specific[error.message] ?? 'This monthly quiz action is no longer available. Refresh the record before retrying.'
     );
   }
+  if (error?.code === 'AI_DRAFT_REVIEW_REQUIRED')
+    return 'Confirm that you reviewed every AI-drafted question and answer before approving.';
+  if (error?.code === 'AI_DRAFT_INVALID')
+    return 'The AI draft did not meet the quiz rules and was not saved. Try again or write the quiz manually.';
+  if (error?.code === 'AI_DRAFT_RATE_LIMIT') return 'Too many AI draft requests. Try again in a few minutes.';
+  if (
+    [
+      'AI_NOT_CONFIGURED',
+      'AI_PRICING_UNAVAILABLE',
+      'AI_CREDITS_UNAVAILABLE',
+      'AI_BUDGET_EXHAUSTED',
+      'AI_PROVIDER_UNAVAILABLE',
+      'AI_MODEL_UNAVAILABLE',
+      'AI_AUTHENTICATION_FAILED',
+      'AI_TIMEOUT',
+      'AI_RATE_LIMITED',
+      'AI_USAGE_REVIEW_REQUIRED',
+      'CHAT_DAILY_LIMIT',
+    ].includes(error?.code)
+  )
+    return 'AI drafting is unavailable right now. Nothing was saved; you can write the quiz manually.';
   if (error?.status === 429) return 'Too many requests. Wait briefly and try again.';
   if (error?.status === 400) return 'The request was rejected. Check the quiz fields and answers.';
   return 'The monthly quiz service could not complete the request. Try again.';
+}
+
+// AI draft request: the full calendar month is the default window; the administrator can change it before approval.
+export function aiDraftRequest({ period, selected, questionCount }) {
+  const [year, month] = period.split('-').map(Number);
+  return {
+    period,
+    topics: selected,
+    questionCount,
+    opensAt: new Date(Date.UTC(year, month - 1, 1)).toISOString(),
+    closesAt: new Date(Date.UTC(year, month, 1)).toISOString(),
+  };
 }

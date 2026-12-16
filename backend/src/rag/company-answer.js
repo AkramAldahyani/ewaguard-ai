@@ -119,17 +119,24 @@ export function formatCompanyAnswer(text, results = [], { allowGeneral = false }
     )
     .replace(/\bapproved(?:[\s,-]+[a-z]+){1,3}\b/gi, (phrase) => {
       const words = phrase.toLowerCase().split(/[\s,-]+/);
+      const normal = (text) => text.toLowerCase().replace(/[\s,-]+/g, ' ');
       for (let length = words.length; length >= 2; length--) {
         const candidate = words.slice(0, length).join(' ');
-        if (
-          cited.some((c) =>
-            c.quote
-              .toLowerCase()
-              .replace(/[\s,-]+/g, ' ')
-              .includes(candidate),
-          )
-        )
+        if (cited.some((c) => normal(c.quote).includes(candidate)))
           return `source-described control ${words.slice(length).join(' ')}`;
+        // The phrase may come from another server-made quote of a passage that is already cited. That quote is
+        // added to the rendered sources, so the claim stays visibly grounded; uncited passages never qualify.
+        const extra = cited
+          .flatMap((c) => sourceQuotes(c.excerpt).map((q) => ({ source: c, quote: q })))
+          .find(
+            ({ source, quote }) =>
+              !selections.has(`${source.citationId}:${quote.id}`) && normal(quote.text).includes(candidate),
+          );
+        if (extra && cited.length < 8) {
+          selections.add(`${extra.source.citationId}:${extra.quote.id}`);
+          cited.push({ ...extra.source, quote: extra.quote.text });
+          return `source-described control ${words.slice(length).join(' ')}`;
+        }
       }
       return phrase;
     });

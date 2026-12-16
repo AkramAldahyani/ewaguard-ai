@@ -5,7 +5,8 @@ import { CalendarDays, RefreshCw } from 'lucide-react';
 import { Badge, Button, Card } from '../../components/ui/index.jsx';
 import { MonthPicker } from '../../components/ui/MonthPicker.jsx';
 import { ConfirmDialog } from '../../components/ui/Dialog.jsx';
-import { BackLink, TrainingPager } from '../training/TrainingCommon.jsx';
+import { BackLink, QuizSaveStatus, TrainingPager } from '../training/TrainingCommon.jsx';
+import { answerMap, autosaveText, resumeNotice, resumePoint, useQuizAutosave } from '../training/quiz-autosave.js';
 import { MonthlyFeedback } from './MonthlyFeedback.jsx';
 import { label } from '../training/training-model.js';
 import { countLabel } from '../../lib/labels.js';
@@ -280,6 +281,12 @@ export function EmployeeMonthlyDetailPage() {
     current = questions[position];
   const activeAttempt = data?.attempts?.find((item) => item.status === 'IN_PROGRESS');
   const passed = data?.passed ?? data?.attempts?.some((item) => item.status === 'SUBMITTED' && item.passed);
+  const autosave = useQuizAutosave({
+    attemptId: mode === 'taking' || mode === 'review' ? attempt?.id : null,
+    questions,
+    answers,
+    save: (attemptId, list, options) => api.saveProgress(id, attemptId, list, options),
+  });
   async function start() {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -287,15 +294,18 @@ export function EmployeeMonthlyDetailPage() {
     setError('');
     try {
       const response = await api.start(id);
+      const restored = answerMap(response.savedAnswers);
+      const resumeAt = resumePoint(response.quiz.questions, restored);
+      autosave.reset(response.attempt.id, response.quiz.questions, restored);
       setAttempt(response.attempt);
       setData((old) => ({ ...old, quiz: response.quiz }));
-      setAnswers({});
-      setPosition(0);
-      setMode('taking');
+      setAnswers(restored);
+      setPosition(resumeAt.position);
+      setMode(resumeAt.mode);
       setNotice(
         activeAttempt
-          ? 'Resumed your open attempt. Unsent selections from a previous visit are not saved by the server.'
-          : 'Attempt started. Select an answer for every question.',
+          ? resumeNotice(response.savedAnswers?.length ?? 0, response.quiz.questions.length)
+          : 'Attempt started. Your answers are saved as you go, so you can leave and continue later.',
       );
     } catch (failure) {
       setError(monthlyError(failure));
@@ -333,12 +343,14 @@ export function EmployeeMonthlyDetailPage() {
     busyRef.current = true;
     setBusy(true);
     setError('');
+    autosave.cancel();
     try {
       const response = await api.submit(
         id,
         attempt.id,
         questions.map((question) => ({ questionId: question.id, selectedOptionId: answers[question.id] })),
       );
+      autosave.reset(null);
       setResult(response);
       setMode('result');
       setAttempt(null);
@@ -352,6 +364,7 @@ export function EmployeeMonthlyDetailPage() {
         setAttempt(null);
         setResult(null);
       } else if (failure.status === 409) await refresh();
+      else void autosave.flush();
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -420,10 +433,14 @@ export function EmployeeMonthlyDetailPage() {
             <Card className="p-5 sm:p-6">
               <h2 className="text-lg font-bold">Before you begin</h2>
               <p className="mt-2 text-sm text-slate-600">
-                {countLabel(questions.length, 'question')}. Answer every question before final submission. Your
-                selections remain here while navigating this attempt, but unsent answers are not saved across page
-                refreshes.
+                {countLabel(questions.length, 'question')}. Answer every question before final submission. Your answers
+                are saved as you go, so you can leave this page and continue later while the quiz is open.
               </p>
+              {activeAttempt && (
+                <p role="status" className="mt-3 text-sm font-semibold text-brand-800">
+                  You have an attempt in progress with {data.savedAnswerCount ?? 0} of {questions.length} answers saved.
+                </p>
+              )}
               {activeAttempt || data.attemptsRemaining > 0 ? (
                 <Button className="mt-5" disabled={busy} onClick={start}>
                   {activeAttempt ? 'Resume attempt' : 'Start attempt'}
@@ -480,9 +497,12 @@ export function EmployeeMonthlyDetailPage() {
                 <Button variant="secondary" disabled={position === 0} onClick={() => setPosition((value) => value - 1)}>
                   Previous question
                 </Button>
-                <span aria-live="polite" className="text-xs text-slate-600">
-                  {Object.keys(answers).length} of {questions.length} answered
-                </span>
+                <QuizSaveStatus
+                  answered={Object.keys(answers).length}
+                  total={questions.length}
+                  status={autosave.status}
+                  text={autosaveText}
+                />
                 {position < questions.length - 1 ? (
                   <Button variant="secondary" onClick={() => setPosition((value) => value + 1)}>
                     Next question
@@ -522,7 +542,7 @@ export function EmployeeMonthlyDetailPage() {
                   </li>
                 ))}
               </ol>
-              <div className="mt-5 flex flex-wrap gap-3">
+              <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Button variant="secondary" onClick={() => setMode('taking')}>
                   Back to questions
                 </Button>
@@ -532,6 +552,12 @@ export function EmployeeMonthlyDetailPage() {
                 >
                   Submit monthly quiz
                 </Button>
+                <QuizSaveStatus
+                  answered={Object.keys(answers).length}
+                  total={questions.length}
+                  status={autosave.status}
+                  text={autosaveText}
+                />
               </div>
               {questions.some((question) => !answers[question.id]) && (
                 <p role="status" className="mt-3 text-sm text-warning-900">

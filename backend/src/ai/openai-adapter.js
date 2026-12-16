@@ -65,6 +65,8 @@ export function createOpenAIAdapter({ apiKey, model = 'gpt-6-luna', client, time
         companyResponse = false,
         answerFormat,
         routeTurn = false,
+        instructions = SYSTEM_INSTRUCTIONS,
+        outputTokenLimit = CHAT_LIMITS.outputTokens,
       } = {},
     ) {
       const pricing = configured();
@@ -72,10 +74,10 @@ export function createOpenAIAdapter({ apiKey, model = 'gpt-6-luna', client, time
         return await sdk.responses.create(
           {
             model,
-            instructions: SYSTEM_INSTRUCTIONS,
+            instructions,
             input: messages,
             reasoning: { effort: pricing.reasoning },
-            max_output_tokens: Math.min(maxOutputTokens, CHAT_LIMITS.outputTokens),
+            max_output_tokens: Math.min(maxOutputTokens, outputTokenLimit),
             store: false,
             service_tier: 'default',
             tools: enableTools

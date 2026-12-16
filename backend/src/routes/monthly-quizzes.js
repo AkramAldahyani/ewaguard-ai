@@ -4,9 +4,12 @@ import { createAuthenticate } from '../middleware/authenticate.js';
 import { requireRole } from '../middleware/authorize.js';
 import { createTrustedOrigin } from '../middleware/trusted-origin.js';
 import { createMonthlyQuizService } from '../training/monthly-quiz-service.js';
+import { createMonthlyQuizDrafter, QUIZ_DRAFT_LIMITS } from '../training/monthly-quiz-ai-draft.js';
 import { TrainingError, fail, fields } from '../training/training-policy.js';
+import { ChatError } from '../ai/chat-policy.js';
+import { createOpenAIAdapter } from '../ai/openai-adapter.js';
 
-export function createMonthlyQuizRouter({ database, config, admin = false }) {
+export function createMonthlyQuizRouter({ database, config, admin = false, provider }) {
   const router = Router(),
     service = createMonthlyQuizService(database);
   router.use((_req, res, next) => {
@@ -36,15 +39,15 @@ export function createMonthlyQuizRouter({ database, config, admin = false }) {
     try {
       res.json(await fn(req));
     } catch (error) {
-      if (error instanceof TrainingError)
+      if (error instanceof TrainingError || error instanceof ChatError)
         return res.status(error.status).json({ error: { code: error.code, message: error.message } });
       next(error);
     }
   };
-  const post = (path, fn) =>
+  const post = (path, fn, limit = writeLimit) =>
     router.post(
       path,
-      writeLimit,
+      limit,
       json({ limit: '64kb', inflate: false }),
       handle((req) => {
         fields(req.query, []);
@@ -58,6 +61,27 @@ export function createMonthlyQuizRouter({ database, config, admin = false }) {
   );
   if (admin) {
     post('/', (req) => service.create(req.user, req.body));
+    // AI-assisted drafting: the result is only ever a DRAFT that an administrator must review, edit and approve.
+    const drafter = createMonthlyQuizDrafter({
+      database,
+      provider:
+        provider ??
+        createOpenAIAdapter({
+          apiKey: config.openaiApiKey,
+          model: config.openaiModel,
+          timeoutMs: QUIZ_DRAFT_LIMITS.timeoutMs,
+        }),
+    });
+    post(
+      '/ai-drafts',
+      (req) => drafter.draft(req.user, req.body),
+      rateLimit({
+        windowMs: 10 * 60000,
+        limit: 5,
+        keyGenerator: (req) => req.user.id,
+        message: { error: { code: 'AI_DRAFT_RATE_LIMIT', message: 'Too many AI draft requests. Try again later.' } },
+      }),
+    );
     router.get(
       '/:id/report',
       handle((req) => service.report(req.params.id, req.query)),
@@ -84,6 +108,9 @@ export function createMonthlyQuizRouter({ database, config, admin = false }) {
         fields(req.query, []);
         return service.result(req.user, req.params.id, req.params.attemptId);
       }),
+    );
+    post('/:id/attempts/:attemptId/progress', (req) =>
+      service.saveDraft(req.user, req.params.id, req.params.attemptId, req.body),
     );
     post('/:id/attempts/:attemptId/submit', (req) =>
       service.submit(req.user, req.params.id, req.params.attemptId, req.body),

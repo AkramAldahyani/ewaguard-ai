@@ -385,6 +385,37 @@ test('Phase 11C2 monthly quiz React workflows with mocked APIs', async (t) => {
     assert.ok(screen.getByRole('button', { name: /Quiz month All months/ }));
   });
 
+  await t.test('resuming a fully answered attempt opens the review and autosaves changes', async () => {
+    const saves = [];
+    globalThis.fetch = async (path, options = {}) => {
+      if (path === `/api/monthly-quizzes/${id}` && !options.method)
+        return reply({ ...employeeRecord('OPEN', [summary()]), savedAnswerCount: 1 });
+      if (path === `/api/monthly-quizzes/${id}/attempts` && options.method === 'POST')
+        return reply({
+          attempt: summary(),
+          quiz: employeeRecord().quiz,
+          savedAnswers: [{ questionId: q1, selectedOptionId: o1 }],
+        });
+      if (path === `/api/monthly-quizzes/${id}/attempts/${attemptId}/progress`) {
+        saves.push(JSON.parse(options.body));
+        return reply({ attemptId, answeredCount: 1, savedAt: time });
+      }
+      if (path.startsWith('/api/monthly-quizzes/history'))
+        return reply({ items: [], page: 1, pageSize: 20, hasMore: false });
+      throw new Error(path);
+    };
+    route(`/monthly-quiz/${id}`, EmployeeMonthlyDetailPage);
+    await screen.findByText(/attempt in progress with 1 of 1 answers saved/);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume attempt' }));
+    await screen.findByText('Review your answers');
+    assert.match(document.body.textContent, /1 of 1 saved answer was restored/);
+    assert.equal(saves.length, 0);
+    fireEvent.click(screen.getByRole('button', { name: 'Change answer 1' }));
+    fireEvent.click(screen.getByLabelText('Ignore it'));
+    await waitFor(() => assert.equal(saves.length, 1), { timeout: 3000 });
+    assert.deepEqual(saves[0], { answers: [{ questionId: q1, selectedOptionId: o2 }] });
+  });
+
   await t.test('employee starts, navigates, reviews and submits without pre-submission answer disclosure', async () => {
     let started = false,
       submitted,
@@ -549,5 +580,61 @@ test('Phase 11C2 monthly quiz React workflows with mocked APIs', async (t) => {
     await screen.findByText('October awareness');
     assert.match(document.body.textContent, /Passed · Best 100%/);
     assert.doesNotMatch(document.body.textContent, /attempts? remaining/);
+  });
+
+  await t.test('AT15 administrator requests an AI draft with topic data only', async () => {
+    const posts = [];
+    globalThis.fetch = async (path, options = {}) => {
+      if (options.method === 'POST') {
+        posts.push({ path, body: JSON.parse(options.body) });
+        return reply({ monthlyQuiz: { ...adminRecord(), id, origin: 'AI_DRAFT' } });
+      }
+      return reply({ items: [], page: 1, pageSize: 20, hasMore: false });
+    };
+    route('/admin/monthly-quizzes', AdminMonthlyListPage);
+    fireEvent.click(await screen.findByRole('button', { name: 'Draft with AI' }));
+    const modal = screen.getByRole('dialog', { name: 'Draft a monthly quiz with AI' });
+    const create = within(modal).getByRole('button', { name: 'Create AI draft' });
+    assert.equal(create.disabled, true);
+    fireEvent.click(within(modal).getByRole('button', { name: /Quiz month Select a month/ }));
+    const picker = screen.getByRole('dialog', { name: 'Choose quiz month' });
+    fireEvent.click(within(picker).getByRole('button', { name: 'Next year, 2027' }));
+    fireEvent.click(within(picker).getByRole('button', { name: /^March 2027/ }));
+    fireEvent.click(within(modal).getByLabelText('Phishing'));
+    assert.equal(create.disabled, false);
+    fireEvent.click(create);
+    await waitFor(() => assert.equal(posts.length, 1));
+    assert.equal(posts[0].path, '/api/admin/monthly-quizzes/ai-drafts');
+    assert.deepEqual(posts[0].body, {
+      period: '2027-03',
+      topics: ['PHISHING'],
+      questionCount: 5,
+      opensAt: '2027-03-01T00:00:00.000Z',
+      closesAt: '2027-04-01T00:00:00.000Z',
+    });
+  });
+
+  await t.test('AT15 an AI draft is flagged and cannot be approved without review confirmation', async () => {
+    let record = { ...adminRecord(), origin: 'AI_DRAFT' };
+    const bodies = [];
+    globalThis.fetch = async (path, options = {}) => {
+      if (path.endsWith('/approve')) {
+        bodies.push(JSON.parse(options.body));
+        record = { ...record, status: 'APPROVED', quiz: { ...record.quiz, status: 'APPROVED' } };
+        return reply({ monthlyQuiz: record });
+      }
+      return reply({ monthlyQuiz: record });
+    };
+    route(`/admin/monthly-quizzes/${id}`, AdminMonthlyDetailPage);
+    await screen.findByText('AI-drafted content');
+    fireEvent.click(screen.getByRole('button', { name: 'Review and approve' }));
+    const modal = screen.getByRole('dialog', { name: 'Approve this AI-drafted quiz?' });
+    const approve = within(modal).getByRole('button', { name: 'Approve quiz' });
+    assert.equal(approve.disabled, true);
+    fireEvent.click(within(modal).getByRole('checkbox'));
+    assert.equal(approve.disabled, false);
+    fireEvent.click(approve);
+    await screen.findByRole('button', { name: 'Publish quiz' });
+    assert.deepEqual(bodies, [{ expectedUpdatedAt: time, reviewedAiDraft: true }]);
   });
 });

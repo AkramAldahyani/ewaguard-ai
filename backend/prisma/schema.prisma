@@ -957,6 +957,10 @@ model QuizAttempt {
   possiblePoints       Int?
   scorePercent         Decimal?               @db.Decimal(5, 2)
   passed               Boolean?
+  // Unsubmitted selections ({questionId: optionId}) so an employee can resume an open attempt.
+  // Never graded and cleared on submission; the graded record is quiz_answers.
+  draftAnswers         Json?
+  draftSavedAt         DateTime?              @db.Timestamptz(3)
   createdAt            DateTime               @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime               @updatedAt @db.Timestamptz(3)
   quizId               String                 @db.Uuid

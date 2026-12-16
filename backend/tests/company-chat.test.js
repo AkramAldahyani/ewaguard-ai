@@ -240,6 +240,37 @@ test('live regression: negative EWA disclaimer and cited approved access method 
   assert.ok(formatCompanyAnswer(JSON.stringify(v), refs).startsWith(COMPANY_UNSUPPORTED));
 });
 
+test('live regression 2026-12-15: approved phrase from another quote of a cited passage is grounded and shown', () => {
+  const refs = [evidence('PDPL'), evidence()];
+  refs[0].data.matches[0].excerpt =
+    'Personal data means any information concerning an identified individual.\nAn individual is identifiable directly or indirectly.';
+  refs[1].data.matches[0].excerpt =
+    // Excerpt recorded in the live revalidation of 15 December 2026 (demonstration Data Classification Policy).
+    '4.2. Storage and access\n\nAll nonpublic information must be stored in approved business locations with access appropriate to its classification.\n\nConfidential data must be accessible only to approved users with a legitimate need; Restricted data requires explicitly controlled and auditable access.\n\nDo not store Confidential or Restricted data in personal cloud storage, consumer email, unapproved mobile apps, or unauthorized external tools.';
+  const v = {
+    supported: true,
+    citations: [
+      { id: 'PDPL1', quoteId: 'Q1' },
+      { id: 'POLICY1', quoteId: 'Q2' },
+    ],
+    explanation:
+      'Under Bahrain PDPL, personal data is information concerning an identified person. [PDPL1]\n\nThe demonstration Data Classification Policy says not to store confidential data in personal cloud storage; it calls for storage in approved business locations. This is a demonstration example, not an official company requirement. [POLICY1]',
+  };
+  const answer = formatCompanyAnswer(JSON.stringify(v), refs);
+  assert.ok(!answer.startsWith(COMPANY_UNSUPPORTED), answer);
+  assert.match(answer, /stored in approved business locations/);
+  assert.match(answer, /personal cloud storage/);
+  // A phrase found in no quote of a cited passage still fails closed.
+  const unsupported = {
+    ...v,
+    explanation: v.explanation.replace('approved business locations', 'approved home folders'),
+  };
+  assert.ok(formatCompanyAnswer(JSON.stringify(unsupported), refs).startsWith(COMPANY_UNSUPPORTED));
+  // Uncited passages never supply grounding.
+  const otherOnly = [refs[0], { ...refs[1], data: { ...refs[1].data, matches: [] } }];
+  assert.ok(formatCompanyAnswer(JSON.stringify(v), otherOnly).startsWith(COMPANY_UNSUPPORTED));
+});
+
 test('server routes policy-only, legal-only and mixed questions despite a wrong model tool choice', async () => {
   for (const [question, requestedTool, expected] of [
     ['What does our password policy require?', 'search_pdpl', ['COMPANY_POLICY']],

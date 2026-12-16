@@ -60,6 +60,7 @@ test('Phase 19A shared layout and accessible design contracts', async (t) => {
             '/admin/monthly-quizzes',
             '/admin/certificates',
             '/admin/analytics/awareness',
+            '/admin/incident-awareness',
             '/admin/community',
             '/admin/users',
             '/profile',

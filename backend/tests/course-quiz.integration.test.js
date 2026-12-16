@@ -261,6 +261,29 @@ test('Phase 11B1 course quizzes: authenticated HTTP and PostgreSQL', async (t) =
   });
   const first = await request(`${ownPath(assignmentId)}/attempts`, { actor: employee, body: {} });
   assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.deepEqual(first.data.savedAnswers, []);
+  await t.test('unsubmitted answers are saved privately and restored when the attempt resumes', async () => {
+    const [q1, q2] = first.data.quiz.questions;
+    const pick = { questionId: q1.id, selectedOptionId: q1.options[1].id };
+    const path = `${ownPath(assignmentId)}/attempts/${first.data.attempt.id}/progress`;
+    const saved = await request(path, { actor: employee, body: { answers: [pick] } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.answeredCount, 1);
+    assert.equal((await request(path, { actor: other, body: { answers: [pick] } })).status, 404);
+    assert.equal((await request(path, { actor: admin, body: { answers: [pick] } })).status, 403);
+    assert.equal((await request(path, { actor: employee, body: { answers: [pick, pick] } })).status, 400);
+    assert.equal(
+      (await request(path, { actor: employee, body: { answers: [{ ...pick, selectedOptionId: q2.options[0].id }] } }))
+        .status,
+      400,
+    );
+    const resumed = await request(`${ownPath(assignmentId)}/attempts`, { actor: employee, body: {} });
+    assert.equal(resumed.data.attempt.id, first.data.attempt.id);
+    assert.deepEqual(resumed.data.savedAnswers, [pick]);
+    assert.equal((await request(ownPath(assignmentId), { actor: employee })).data.savedAnswerCount, 1);
+    const report = await request(`${adminPath}/attempts`);
+    assert.doesNotMatch(JSON.stringify(report.data), /draftAnswers|savedAnswers/);
+  });
   await t.test('failed scoring, duplicate validation, retries and history', async () => {
     const questions = first.data.quiz.questions;
     const wrong = questions.map((q) => ({ questionId: q.id, selectedOptionId: q.options[0].id }));
@@ -290,6 +313,17 @@ test('Phase 11B1 course quizzes: authenticated HTTP and PostgreSQL', async (t) =
     assert.equal(failed.status, 200, JSON.stringify(failed.data));
     assert.equal(failed.data.attempt.passed, false);
     assert.equal(Number(failed.data.attempt.scorePercent), 0);
+    const stored = await db.quizAttempt.findUnique({ where: { id: first.data.attempt.id } });
+    assert.deepEqual([stored.draftAnswers, stored.draftSavedAt], [null, null]);
+    assert.equal(
+      (
+        await request(`${ownPath(assignmentId)}/attempts/${first.data.attempt.id}/progress`, {
+          actor: employee,
+          body: { answers: [bad[0]] },
+        })
+      ).status,
+      409,
+    );
     assert.equal(await db.certificate.count({ where: { progress: { assignmentId } } }), 0);
     assert.equal(
       (await request(`${own}/${assignmentId}`, { actor: employee })).data.assignment.progress.status,

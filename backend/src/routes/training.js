@@ -103,6 +103,9 @@ export function createTrainingRouter({ database, config, admin = false }) {
         return quizzes.result(req.user, req.params.id, req.params.attemptId);
       }),
     );
+    post('/:id/quiz/attempts/:attemptId/progress', (req) =>
+      quizzes.saveDraft(req.user, req.params.id, req.params.attemptId, req.body),
+    );
     post('/:id/quiz/attempts/:attemptId/submit', (req) =>
       quizzes.submit(req.user, req.params.id, req.params.attemptId, req.body),
     );

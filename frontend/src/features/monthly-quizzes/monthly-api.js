@@ -14,11 +14,15 @@ export function createMonthlyApi(admin = false, request = apiRequest) {
         list: (query, signal) => get(root, query, signal),
         detail: (id, signal) => get(path(id), {}, signal),
         create: (body) => post(root, body),
+        aiDraft: (body) => post(`${root}/ai-drafts`, body),
         edit: (id, body) => post(`${path(id)}/edit`, body),
-        action: (id, operation, expectedUpdatedAt) => {
+        action: (id, operation, expectedUpdatedAt, { reviewedAiDraft } = {}) => {
           if (!['approve', 'publish', 'archive'].includes(operation))
             throw new Error('Unsupported monthly quiz action.');
-          return post(`${path(id)}/${operation}`, { expectedUpdatedAt });
+          return post(`${path(id)}/${operation}`, {
+            expectedUpdatedAt,
+            ...(operation === 'approve' && reviewedAiDraft === true ? { reviewedAiDraft: true } : {}),
+          });
         },
         report: (id, query, signal) => get(`${path(id)}/report`, query, signal),
       }
@@ -27,6 +31,13 @@ export function createMonthlyApi(admin = false, request = apiRequest) {
         history: (query, signal) => get(`${root}/history`, query, signal),
         detail: (id, signal) => get(path(id), {}, signal),
         start: (id) => post(`${path(id)}/attempts`, {}),
+        saveProgress: (id, attemptId, answers, { keepalive = false } = {}) =>
+          request(`${path(id)}/attempts/${encodeURIComponent(attemptId)}/progress`, {
+            method: 'POST',
+            body: JSON.stringify({ answers }),
+            cache: 'no-store',
+            keepalive,
+          }),
         submit: (id, attemptId, answers) =>
           post(`${path(id)}/attempts/${encodeURIComponent(attemptId)}/submit`, { answers }),
         result: (id, attemptId, signal) => get(`${path(id)}/attempts/${encodeURIComponent(attemptId)}`, {}, signal),

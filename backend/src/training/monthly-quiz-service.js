@@ -2,10 +2,14 @@ import { expected, fail, fields, identifier, pageInput, searchText, topics } fro
 import {
   adminQuiz,
   attemptSummary,
+  clearedDraft,
   employeeQuiz,
+  lockedAttempt,
   quizQuestions,
   quizReview,
+  savedAnswers,
   validateQuizDraft,
+  writeDraft,
 } from './course-quiz-service.js';
 import { MONTHLY_ELIGIBLE_EMPLOYEE } from '../analytics/monthly-eligibility.js';
 
@@ -17,12 +21,12 @@ const remaining = (record, attempts) => {
   const passed = attempts.some((attempt) => attempt.status === 'SUBMITTED' && attempt.passed === true);
   return { passed, attemptsRemaining: passed ? 0 : Math.max(0, record.quiz.maxAttempts - attempts.length) };
 };
-const periodDate = (value) => {
+export const periodDate = (value) => {
   if (typeof value !== 'string' || !/^(20\d\d|21\d\d)-(0[1-9]|1[0-2])$/.test(value))
     fail('Use a valid month in YYYY-MM format.');
   return new Date(`${value}-01T00:00:00.000Z`);
 };
-function windowInput(period, opensAt, closesAt) {
+export function windowInput(period, opensAt, closesAt) {
   const valid = (value) =>
     typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value);
   if (!valid(opensAt) || !valid(closesAt)) fail('Use ISO timestamps with a timezone.');
@@ -86,6 +90,7 @@ const meta = (record) => ({
   availability: availability(record),
   title: record.quiz.title,
   status: record.quiz.status,
+  origin: record.quiz.origin,
   topics: [...new Set(record.quiz.questions.map((q) => q.topic))],
   updatedAt: record.quiz.updatedAt,
   publishedAt: record.quiz.publishedAt,
@@ -218,7 +223,7 @@ export function createMonthlyQuizService(database) {
     async adminDetail(id) {
       return { monthlyQuiz: full(await loaded(database, id)) };
     },
-    async create(user, body) {
+    async create(user, body, { origin = 'HUMAN', auditMetadata = {} } = {}) {
       const content = input(body);
       try {
         return await database.$transaction(async (tx) => {
@@ -228,6 +233,7 @@ export function createMonthlyQuizService(database) {
               title: content.title,
               passingPercent: content.passingPercent,
               maxAttempts: content.maxAttempts,
+              origin,
               createdById: user.id,
             },
           });
@@ -235,7 +241,11 @@ export function createMonthlyQuizService(database) {
             data: { quizId: quiz.id, period: content.period, opensAt: content.opensAt, closesAt: content.closesAt },
           });
           await saveQuestions(tx, quiz.id, content.questions);
-          await audit(tx, user, record, 'MONTHLY_QUIZ_CREATED', { period: month(record.period), quizId: quiz.id });
+          await audit(tx, user, record, origin === 'AI_DRAFT' ? 'MONTHLY_QUIZ_AI_DRAFTED' : 'MONTHLY_QUIZ_CREATED', {
+            period: month(record.period),
+            quizId: quiz.id,
+            ...auditMetadata,
+          });
           return { monthlyQuiz: full(await loaded(tx, record.id)) };
         });
       } catch (error) {
@@ -276,10 +286,18 @@ export function createMonthlyQuizService(database) {
       });
     },
     async action(user, id, action, body) {
-      fields(body, ['expectedUpdatedAt'], ['expectedUpdatedAt']);
+      fields(body, ['expectedUpdatedAt', 'reviewedAiDraft'], ['expectedUpdatedAt']);
+      if (body.reviewedAiDraft !== undefined && typeof body.reviewedAiDraft !== 'boolean') fail();
       return database.$transaction(async (tx) => {
         const record = await lockMonthly(tx, id);
         expected(body, record.quiz);
+        // An AI draft is approved only after the administrator confirms they reviewed every question and answer.
+        if (action === 'approve' && record.quiz.origin === 'AI_DRAFT' && body.reviewedAiDraft !== true)
+          fail(
+            'Confirm that you reviewed every AI-drafted question before approving.',
+            400,
+            'AI_DRAFT_REVIEW_REQUIRED',
+          );
         if (
           (action === 'approve' && record.quiz.status !== 'DRAFT') ||
           (action === 'publish' && record.quiz.status !== 'APPROVED') ||
@@ -300,6 +318,7 @@ export function createMonthlyQuizService(database) {
         await audit(tx, user, record, `MONTHLY_QUIZ_${action.toUpperCase()}`, {
           period: month(record.period),
           quizId: record.quizId,
+          ...(record.quiz.origin === 'AI_DRAFT' ? { origin: 'AI_DRAFT' } : {}),
         });
         return { monthlyQuiz: full(await loaded(tx, record.id)) };
       });
@@ -395,6 +414,12 @@ export function createMonthlyQuizService(database) {
         ...meta(record),
         quiz: open ? employeeQuiz(record.quiz) : null,
         attempts: attempts.map(attemptSummary),
+        savedAnswerCount: open
+          ? savedAnswers(
+              attempts.find((a) => a.status === 'IN_PROGRESS'),
+              record.quiz,
+            ).length
+          : 0,
         ...remaining(record, attempts),
       };
     },
@@ -451,7 +476,11 @@ export function createMonthlyQuizService(database) {
           orderBy: { attemptNumber: 'desc' },
         });
         if (latest?.status === 'IN_PROGRESS')
-          return { attempt: attemptSummary(latest), quiz: employeeQuiz(record.quiz) };
+          return {
+            attempt: attemptSummary(latest),
+            quiz: employeeQuiz(record.quiz),
+            savedAnswers: savedAnswers(latest, record.quiz),
+          };
         if (latest?.passed) conflict('This monthly quiz is already passed.');
         if ((latest?.attemptNumber ?? 0) >= record.quiz.maxAttempts) conflict('No monthly quiz attempts remain.');
         const attempt = await tx.quizAttempt.create({
@@ -463,7 +492,26 @@ export function createMonthlyQuizService(database) {
             passingPercent: record.quiz.passingPercent,
           },
         });
-        return { attempt: attemptSummary(attempt), quiz: employeeQuiz(record.quiz) };
+        return { attempt: attemptSummary(attempt), quiz: employeeQuiz(record.quiz), savedAnswers: [] };
+      });
+    },
+    async saveDraft(user, id, attemptId, body) {
+      fields(body, ['answers'], ['answers']);
+      return database.$transaction(async (tx) => {
+        const record = await loaded(tx, id);
+        const attempt = await tx.quizAttempt.findFirst({
+          where: {
+            id: identifier(attemptId),
+            quizId: record.quizId,
+            employeeId: user.id,
+            monthlyAssignment: { monthlyQuizId: record.id, employeeId: user.id, revokedAt: null },
+          },
+        });
+        if (!attempt) missing();
+        const current = await lockedAttempt(tx, attempt.id);
+        if (availability(record) !== 'OPEN' || current.status !== 'IN_PROGRESS')
+          conflict('This monthly quiz is no longer open.');
+        return writeDraft(tx, current, record.quiz, body);
       });
     },
     async result(user, id, attemptId) {
@@ -499,8 +547,7 @@ export function createMonthlyQuizService(database) {
           },
         });
         if (!previous) missing();
-        await tx.$queryRaw`SELECT id FROM quiz_attempts WHERE id = ${previous.id}::uuid FOR UPDATE`;
-        const attempt = await tx.quizAttempt.findUnique({ where: { id: previous.id }, include: { answers: true } });
+        const attempt = await lockedAttempt(tx, previous.id);
         if (attempt.status === 'SUBMITTED') {
           if (
             attempt.answers.length !== selected.size ||
@@ -533,6 +580,7 @@ export function createMonthlyQuizService(database) {
             possiblePoints: possible,
             scorePercent: Math.round((earned * 10000) / possible) / 100,
             passed,
+            ...clearedDraft,
           },
         });
         await audit(tx, user, record, 'MONTHLY_QUIZ_SUBMITTED', {

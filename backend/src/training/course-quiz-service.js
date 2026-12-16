@@ -1,5 +1,6 @@
 import { expected, fail, fields, identifier, pageInput } from './training-policy.js';
 import { issueEligibleCertificate } from '../certificates/certificate-service.js';
+import { Prisma } from '../generated/prisma/client.ts';
 
 const missing = () => fail('Quiz or assignment not found.', 404, 'QUIZ_NOT_FOUND');
 const conflict = (message) => fail(message, 409, 'QUIZ_CONFLICT');
@@ -179,6 +180,46 @@ async function courseQuiz(tx, assignment) {
   if (!training || !training.requiresQuiz || !training.quiz) return { training, quiz: null };
   return { training, quiz: await loadQuiz(tx, training.quiz.quizId) };
 }
+// Resume support: unsubmitted selections are stored on the open attempt so an employee can leave and continue.
+// They are checked against the attempt's own quiz content, never graded, never shown to administrators, and
+// cleared in the same update that submits the attempt.
+function draftInput(body, quiz) {
+  fields(body, ['answers'], ['answers']);
+  if (!Array.isArray(body.answers) || body.answers.length > quiz.questions.length) fail();
+  const draft = {};
+  for (const answer of body.answers) {
+    fields(answer, ['questionId', 'selectedOptionId'], ['questionId', 'selectedOptionId']);
+    const questionId = identifier(answer.questionId),
+      optionId = identifier(answer.selectedOptionId);
+    if (Object.hasOwn(draft, questionId)) fail('Duplicate question.');
+    const question = quiz.questions.find((q) => q.id === questionId);
+    if (!question?.options.some((o) => o.id === optionId)) fail('Invalid question or answer option.');
+    draft[questionId] = optionId;
+  }
+  return draft;
+}
+// Returns only selections that still match the quiz content, in question order.
+function savedAnswers(attempt, quiz) {
+  const draft = attempt?.status === 'IN_PROGRESS' && attempt.draftAnswers ? attempt.draftAnswers : {};
+  return quiz.questions.flatMap((q) =>
+    typeof draft[q.id] === 'string' && q.options.some((o) => o.id === draft[q.id])
+      ? [{ questionId: q.id, selectedOptionId: draft[q.id] }]
+      : [],
+  );
+}
+async function lockedAttempt(tx, id) {
+  await tx.$queryRaw`SELECT id FROM quiz_attempts WHERE id = ${id}::uuid FOR UPDATE`;
+  return tx.quizAttempt.findUnique({ where: { id }, include: { answers: true } });
+}
+async function writeDraft(tx, attempt, quiz, body) {
+  const draft = draftInput(body, quiz);
+  const saved = await tx.quizAttempt.update({
+    where: { id: attempt.id },
+    data: { draftAnswers: draft, draftSavedAt: new Date() },
+  });
+  return { attemptId: saved.id, answeredCount: Object.keys(draft).length, savedAt: saved.draftSavedAt };
+}
+const clearedDraft = { draftAnswers: Prisma.DbNull, draftSavedAt: null };
 function review(a, quiz) {
   return {
     attempt: attemptSummary(a),
@@ -202,6 +243,10 @@ export {
   attemptSummary,
   draft as validateQuizDraft,
   review as quizReview,
+  savedAnswers,
+  lockedAttempt,
+  writeDraft,
+  clearedDraft,
 };
 export function createCourseQuizService(database) {
   return {
@@ -348,6 +393,13 @@ export function createCourseQuizService(database) {
         quiz: available && ready ? employeeQuiz(quiz) : null,
         passingPercent: available ? quiz.passingPercent : null,
         attempts: attempts.map(attemptSummary),
+        savedAnswerCount:
+          available && ready
+            ? savedAnswers(
+                attempts.find((a) => a.status === 'IN_PROGRESS'),
+                quiz,
+              ).length
+            : 0,
         // start() refuses another attempt after a pass, so none remain to offer.
         attemptsRemaining:
           quiz && !attempts.some((attempt) => attempt.passed) ? Math.max(0, quiz.maxAttempts - attempts.length) : 0,
@@ -369,7 +421,12 @@ export function createCourseQuizService(database) {
           where: { quizId: quiz.id, employeeId: user.id, trainingAssignmentId: assignment.id },
           orderBy: { attemptNumber: 'desc' },
         });
-        if (latest?.status === 'IN_PROGRESS') return { attempt: attemptSummary(latest), quiz: employeeQuiz(quiz) };
+        if (latest?.status === 'IN_PROGRESS')
+          return {
+            attempt: attemptSummary(latest),
+            quiz: employeeQuiz(quiz),
+            savedAnswers: savedAnswers(latest, quiz),
+          };
         if (latest?.passed) conflict('This quiz is already passed.');
         if ((latest?.attemptNumber ?? 0) >= quiz.maxAttempts) conflict('No quiz attempts remain.');
         const attempt = await tx.quizAttempt.create({
@@ -381,7 +438,23 @@ export function createCourseQuizService(database) {
             passingPercent: quiz.passingPercent,
           },
         });
-        return { attempt: attemptSummary(attempt), quiz: employeeQuiz(quiz) };
+        return { attempt: attemptSummary(attempt), quiz: employeeQuiz(quiz), savedAnswers: [] };
+      });
+    },
+    async saveDraft(user, id, attemptId, body) {
+      fields(body, ['answers'], ['answers']);
+      return database.$transaction(async (tx) => {
+        const assignment = await owner(tx, user, id);
+        const a = await tx.quizAttempt.findFirst({
+          where: { id: identifier(attemptId), employeeId: user.id, trainingAssignmentId: assignment.id },
+        });
+        if (!a) missing();
+        const current = await lockedAttempt(tx, a.id);
+        const training = await tx.trainingProgram.findUnique({ where: { id: assignment.trainingId } });
+        const quiz = await loadQuiz(tx, a.quizId);
+        if (training.status !== 'PUBLISHED' || quiz.status !== 'PUBLISHED' || current.status !== 'IN_PROGRESS')
+          conflict('This attempt is no longer available.');
+        return writeDraft(tx, current, quiz, body);
       });
     },
     async result(user, id, attemptId) {
@@ -414,8 +487,7 @@ export function createCourseQuizService(database) {
           where: { id: identifier(attemptId), employeeId: user.id, trainingAssignmentId: assignment.id },
         });
         if (!a) missing();
-        await tx.$queryRaw`SELECT id FROM quiz_attempts WHERE id = ${a.id}::uuid FOR UPDATE`;
-        const current = await tx.quizAttempt.findUnique({ where: { id: a.id }, include: { answers: true } });
+        const current = await lockedAttempt(tx, a.id);
         const quiz = await loadQuiz(tx, a.quizId);
         if (current.status === 'SUBMITTED') {
           if (
@@ -452,6 +524,7 @@ export function createCourseQuizService(database) {
             possiblePoints: possible,
             scorePercent: Math.round((earned * 10000) / possible) / 100,
             passed,
+            ...clearedDraft,
           },
         });
         if (passed && assignment.progress.status !== 'COMPLETED')

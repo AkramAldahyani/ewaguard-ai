@@ -82,6 +82,7 @@ const adminSections = [
       { label: 'Monthly quizzes', to: '/admin/monthly-quizzes', icon: CalendarDays },
       { label: 'Certificates', to: '/admin/certificates', icon: Award },
       { label: 'Awareness analytics', to: '/admin/analytics/awareness', icon: BookOpenCheck },
+      { label: 'Incident awareness', to: '/admin/incident-awareness', icon: ShieldAlert },
     ],
   },
   { label: 'Community', items: [{ label: 'Community moderation', to: '/admin/community', icon: FileSearch }] },

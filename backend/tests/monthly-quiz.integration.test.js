@@ -250,6 +250,39 @@ test('Phase 11C1 monthly quiz lifecycle, scoring and history', async (t) => {
   });
   const started = await request(`${ownRoot}/${id}/attempts`, { actor: employee, body: {} });
   assert.equal(started.status, 200, JSON.stringify(started.data));
+  assert.deepEqual(started.data.savedAnswers, []);
+  await t.test('unsubmitted answers are saved privately and restored when the attempt resumes', async () => {
+    const [first, second] = started.data.quiz.questions;
+    const pick = { questionId: first.id, selectedOptionId: first.options[0].id };
+    const path = `${ownRoot}/${id}/attempts/${started.data.attempt.id}/progress`;
+    const saved = await request(path, { actor: employee, body: { answers: [pick] } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.answeredCount, 1);
+    assert.equal((await request(path, { actor: other, body: { answers: [pick] } })).status, 404);
+    assert.equal((await request(path, { actor: admin, body: { answers: [pick] } })).status, 403);
+    assert.equal((await request(path, { actor: employee, body: { answers: [pick, pick] } })).status, 400);
+    assert.equal(
+      (
+        await request(path, {
+          actor: employee,
+          body: { answers: [{ ...pick, selectedOptionId: second.options[0].id }] },
+        })
+      ).status,
+      400,
+    );
+    assert.equal((await request(path, { actor: employee, body: { answers: [pick], scorePercent: 100 } })).status, 400);
+    const resumed = await request(`${ownRoot}/${id}/attempts`, { actor: employee, body: {} });
+    assert.equal(resumed.data.attempt.id, started.data.attempt.id);
+    assert.deepEqual(resumed.data.savedAnswers, [pick]);
+    assert.equal((await request(`${ownRoot}/${id}`, { actor: employee })).data.savedAnswerCount, 1);
+    // Saved selections are for the employee only: administrator reports never include them.
+    const report = await request(`${adminRoot}/${id}/report`);
+    assert.ok(report.data.items.every((item) => !('draftAnswers' in item) && !('savedAnswers' in item)));
+    // An empty list clears the saved selections.
+    assert.equal((await request(path, { actor: employee, body: { answers: [] } })).data.answeredCount, 0);
+    assert.deepEqual((await request(`${ownRoot}/${id}/attempts`, { actor: employee, body: {} })).data.savedAnswers, []);
+    await request(path, { actor: employee, body: { answers: [pick] } });
+  });
   await t.test('weighted scoring, duplicate submission, retry and isolation', async () => {
     const same = await request(`${ownRoot}/${id}/attempts`, { actor: employee, body: {} });
     assert.equal(same.data.attempt.id, started.data.attempt.id);
@@ -284,6 +317,18 @@ test('Phase 11C1 monthly quiz lifecycle, scoring and history', async (t) => {
     assert.equal(concurrent[1].data.attempt.id, failed.data.attempt.id);
     assert.equal(failed.data.attempt.passed, false);
     assert.equal(Number(failed.data.attempt.scorePercent), 0);
+    // Submission clears saved selections, and a submitted attempt accepts no further saves.
+    const stored = await db.quizAttempt.findUnique({ where: { id: started.data.attempt.id } });
+    assert.deepEqual([stored.draftAnswers, stored.draftSavedAt], [null, null]);
+    assert.equal(
+      (
+        await request(`${ownRoot}/${id}/attempts/${started.data.attempt.id}/progress`, {
+          actor: employee,
+          body: { answers: [bad[0]] },
+        })
+      ).status,
+      409,
+    );
     assert.equal(
       (await request(path, { actor: employee, body: { answers: bad } })).data.attempt.id,
       started.data.attempt.id,

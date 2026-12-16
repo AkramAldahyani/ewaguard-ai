@@ -62,7 +62,16 @@ test('sensitive-information acknowledgement API and verification boundaries', as
 
   await t.test('anonymous and administrator requests are denied', async () => {
     assert.equal((await request({ context: 'EMAIL_ANALYSIS' })).status, 401);
-    assert.equal((await request({ context: 'EMAIL_ANALYSIS' }, cookieFor(admin.id))).status, 403);
+    for (const context of ['EMAIL_ANALYSIS', 'URL_ANALYSIS', 'FILE_ANALYSIS', 'CHAT', 'COMMUNITY_ATTACHMENT'])
+      assert.equal((await request({ context }, cookieFor(admin.id))).status, 403, context);
+    assert.equal((await request({}, cookieFor(admin.id))).status, 403);
+  });
+
+  await t.test('administrators may acknowledge only before preparing a community warning', async () => {
+    const response = await request({ context: 'COMMUNITY_POST' }, cookieFor(admin.id));
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).acknowledgement.context, 'COMMUNITY_POST');
+    assert.equal(await database.disclaimerAcknowledgement.count({ where: { userId: admin.id } }), 1);
   });
 
   await t.test('invalid context and client-controlled version or content are rejected', async () => {

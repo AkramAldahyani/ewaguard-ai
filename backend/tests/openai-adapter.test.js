@@ -165,6 +165,10 @@ test('ordinary questions pass input screening; disclosed credentials and one-tim
     'Is my secret is safe with a password manager?',
     'Incident INC-2026-000123 and INC-2027-1234567 were closed.',
     'I entered my password on a fake page.',
+    'My password reset link expired.',
+    'Should my password have 12 characters?',
+    'My password manager stopped syncing in 2026.',
+    'Is a password 8-characters long enough?',
   ])
     assert.equal(containsSecret(text), false, text);
   for (const text of [
@@ -183,6 +187,9 @@ test('ordinary questions pass input screening; disclosed credentials and one-tim
     'my secret is tr0ub4dor',
     "password isn't hunter2 anymore",
     'reference 482913 token',
+    'my password 12345678',
+    'My password Summer2024! stopped working',
+    'pwd Tr0ub4dor&3',
   ])
     assert.equal(containsSecret(text), true, text);
 });

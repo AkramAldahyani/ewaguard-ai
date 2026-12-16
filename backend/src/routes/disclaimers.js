@@ -6,6 +6,8 @@ import { createAuthenticate } from '../middleware/authenticate.js';
 import { requireRole } from '../middleware/authorize.js';
 import { createTrustedOrigin } from '../middleware/trusted-origin.js';
 
+const ADMIN_CONTEXTS = new Set(['COMMUNITY_POST']);
+
 export function createDisclaimerRouter({ database, config }) {
   const router = Router();
   const limiter = rateLimit({
@@ -21,9 +23,14 @@ export function createDisclaimerRouter({ database, config }) {
         },
       }),
   });
-  router.use(createAuthenticate({ database, config }), requireRole('EMPLOYEE'));
+  router.use(createAuthenticate({ database, config }), requireRole('EMPLOYEE', 'IT_SECURITY_ADMIN'));
   router.post('/acknowledge', limiter, createTrustedOrigin(config.trustedOrigins), async (req, res, next) => {
     try {
+      // Administrators submit content only as incident-awareness warnings, which become community posts.
+      if (req.user.role !== 'EMPLOYEE' && !ADMIN_CONTEXTS.has(req.body?.context))
+        return res
+          .status(403)
+          .json({ error: { code: 'FORBIDDEN', message: 'You do not have permission to access this area.' } });
       const context = validateBody(req.body);
       if (!context)
         return res

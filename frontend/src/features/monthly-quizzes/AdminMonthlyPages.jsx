@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { Button, Card, Input, Select } from '../../components/ui/index.jsx';
-import { ConfirmDialog } from '../../components/ui/Dialog.jsx';
+import { ConfirmDialog, Modal } from '../../components/ui/Dialog.jsx';
+import { AiDraftDialog } from './AiDraftDialog.jsx';
 import { MonthPicker } from '../../components/ui/MonthPicker.jsx';
 import { QuizPreview, QuizQuestionEditor } from '../training/AdminQuizPanel.jsx';
 import { PublicationControls, TrainingBadge, TrainingPager, BackLink } from '../training/TrainingCommon.jsx';
@@ -25,6 +26,8 @@ const api = createMonthlyApi(true);
 const field = 'block text-sm font-semibold text-slate-700';
 
 export function AdminMonthlyListPage() {
+  const navigate = useNavigate();
+  const [aiDraftOpen, setAiDraftOpen] = useState(false);
   const [filters, setFilters] = useState({ search: '', status: '', period: '', sort: 'nearest' });
   const [applied, setApplied] = useState({ sort: 'nearest' });
   const [page, setPage] = useState(1),
@@ -56,10 +59,24 @@ export function AdminMonthlyListPage() {
         title="Monthly quizzes"
         description="Review, schedule and track independent monthly awareness assessments."
         actions={
-          <Button as={Link} to="/admin/monthly-quizzes/new">
-            Create monthly quiz
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setAiDraftOpen(true)}>
+              Draft with AI
+            </Button>
+            <Button as={Link} to="/admin/monthly-quizzes/new">
+              Create monthly quiz
+            </Button>
+          </div>
         }
+      />
+      <AiDraftDialog
+        open={aiDraftOpen}
+        api={api}
+        onClose={() => setAiDraftOpen(false)}
+        onCreated={(monthlyQuiz) => {
+          setAiDraftOpen(false);
+          navigate(`/admin/monthly-quizzes/${monthlyQuiz.id}`);
+        }}
       />
       <Card className="mb-6 p-5 sm:p-6">
         <form
@@ -186,7 +203,8 @@ export function AdminMonthlyDetailPage() {
   const [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [tab, setTab] = useState('editor'),
-    [confirm, setConfirm] = useState(null);
+    [confirm, setConfirm] = useState(null),
+    [aiReviewed, setAiReviewed] = useState(false);
   const [report, setReport] = useState(null),
     [reportPage, setReportPage] = useState(1),
     [reportRevision, setReportRevision] = useState(0),
@@ -304,13 +322,13 @@ export function AdminMonthlyDetailPage() {
       setBusy(false);
     }
   }
-  async function action(operation) {
+  async function action(operation, options = {}) {
     if (!record || busyRef.current || stale || dirty) return;
     busyRef.current = true;
     setBusy(true);
     setError('');
     try {
-      const response = await api.action(id, operation, record.quiz.updatedAt);
+      const response = await api.action(id, operation, record.quiz.updatedAt, options);
       setRecord(response.monthlyQuiz);
       setDraft(monthlyFromServer(response.monthlyQuiz));
       setNotice(`${label(operation)} completed.`);
@@ -345,6 +363,18 @@ export function AdminMonthlyDetailPage() {
       />
       {(creating || record) && (
         <div className="space-y-5">
+          {record?.origin === 'AI_DRAFT' && (
+            <div
+              role="note"
+              className="rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm leading-6 text-warning-900"
+            >
+              <p className="font-semibold">AI-drafted content</p>
+              <p>
+                This quiz was drafted by AI. Check every question, answer and explanation for accuracy and edit it as
+                needed. Employees cannot see it until an administrator approves and publishes it.
+              </p>
+            </div>
+          )}
           {record && record.status !== 'ARCHIVED' && (
             <PublicationControls
               className="mb-0"
@@ -614,8 +644,51 @@ export function AdminMonthlyDetailPage() {
           )}
         </div>
       )}
+      <Modal
+        open={confirm === 'approve' && record?.origin === 'AI_DRAFT'}
+        onClose={() => {
+          setConfirm(null);
+          setAiReviewed(false);
+        }}
+        title="Approve this AI-drafted quiz?"
+        description="Approval locks the current questions and answer key. Publishing remains a separate step."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setConfirm(null);
+                setAiReviewed(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={!aiReviewed}
+              onClick={() => {
+                setConfirm(null);
+                setAiReviewed(false);
+                void action('approve', { reviewedAiDraft: true });
+              }}
+            >
+              Approve quiz
+            </Button>
+          </>
+        }
+      >
+        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-4 text-sm leading-6 text-slate-700">
+          <input
+            type="checkbox"
+            checked={aiReviewed}
+            onChange={(event) => setAiReviewed(event.target.checked)}
+            className="mt-1 size-4 shrink-0 accent-brand-600"
+          />
+          I have reviewed every AI-drafted question, answer and explanation and confirm they are accurate and suitable
+          for employees.
+        </label>
+      </Modal>
       <ConfirmDialog
-        open={Boolean(confirm)}
+        open={Boolean(confirm) && !(confirm === 'approve' && record?.origin === 'AI_DRAFT')}
         onClose={() => setConfirm(null)}
         onConfirm={() => {
           const operation = confirm;

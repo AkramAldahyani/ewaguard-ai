@@ -89,7 +89,11 @@ const CREDENTIAL_DESCRIPTORS =
 const SECRET_PATTERN = new RegExp(
   String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk-[a-z0-9_-]{12,}|\bAKIA[A-Z0-9]{16}\b|\bBearer\s+\S+|\beyJ[a-zA-Z0-9_-]+\.\S+` +
     String.raw`|\b(?:${CREDENTIAL_NAMES})\s*[:=]\s*\S+|\b(?:${CREDENTIAL_NAMES})\s*is(?:n['’]?t)?\b\s*(?!(?:${CREDENTIAL_DESCRIPTORS})\b)\S+` +
-    String.raw`|https?:\/\/[^\s]+[?#][^\s]+|https?:\/\/[^\s/@]+:[^\s/@]+@`,
+    String.raw`|https?:\/\/[^\s]+[?#][^\s]+|https?:\/\/[^\s/@]+:[^\s/@]+@` +
+    // TC15: a value written straight after the credential name, without "is" or ":" ("my password 12345678",
+    // "password Summer2024!"). Only a token of six or more characters that contains a digit counts, so ordinary
+    // wording ("password reset", "password manager") passes; length descriptions ("8 characters") are excluded.
+    String.raw`|\b(?:${CREDENTIAL_NAMES})\s+(?!\d+[- ]?(?:char|characters|digits|letters|symbols|times|days|weeks|months|years)\b)(?=\S*\d)\S{6,}`,
   'i',
 );
 // A six-digit number is treated as a one-time code only when it stands alone or appears near code wording.

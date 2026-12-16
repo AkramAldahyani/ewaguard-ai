@@ -4,7 +4,8 @@ import { ConfirmDialog } from '../../components/ui/Dialog.jsx';
 import { createTrainingApi } from './training-api.js';
 import { formatDate, trainingError } from './training-model.js';
 import { countLabel } from '../../lib/labels.js';
-import { TrainingFeedback } from './TrainingCommon.jsx';
+import { QuizSaveStatus, TrainingFeedback } from './TrainingCommon.jsx';
+import { answerMap, autosaveText, resumeNotice, resumePoint, useQuizAutosave } from './quiz-autosave.js';
 
 const api = createTrainingApi(false);
 const unavailable = {
@@ -65,6 +66,12 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
   }, [refresh]);
   const quiz = data?.quiz;
   const questions = quiz?.questions ?? [];
+  const autosave = useQuizAutosave({
+    attemptId: mode === 'taking' || mode === 'review' ? attempt?.id : null,
+    questions,
+    answers,
+    save: (attemptId, list, options) => api.saveQuizProgress(assignmentId, attemptId, list, options),
+  });
   async function start() {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -73,11 +80,21 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
     setNotice('');
     try {
       const response = await api.startQuiz(assignmentId);
+      const resuming = data?.attempts?.some((a) => a.status === 'IN_PROGRESS');
+      const restored = answerMap(response.savedAnswers);
+      const resumeAt = resumePoint(response.quiz.questions, restored);
+      autosave.reset(response.attempt.id, response.quiz.questions, restored);
       setAttempt(response.attempt);
-      setPosition(0);
-      setAnswers({});
+      setData((old) => ({ ...old, quiz: response.quiz }));
+      setPosition(resumeAt.position);
+      setAnswers(restored);
       setResult(null);
-      setMode('taking');
+      setMode(resumeAt.mode);
+      setNotice(
+        resuming
+          ? resumeNotice(response.savedAnswers?.length ?? 0, response.quiz.questions.length)
+          : 'Assessment started. Your answers are saved as you go, so you can leave and continue later.',
+      );
     } catch (failure) {
       if ([401, 403, 404].includes(failure.status)) {
         setData(null);
@@ -95,12 +112,14 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
     busyRef.current = true;
     setBusy(true);
     setError('');
+    autosave.cancel();
     try {
       const response = await api.submitQuiz(
         assignmentId,
         attempt.id,
         questions.map((q) => ({ questionId: q.id, selectedOptionId: answers[q.id] })),
       );
+      autosave.reset(null);
       setResult(response);
       setMode('result');
       setAttempt(null);
@@ -125,7 +144,7 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
         );
         await refresh();
         setError(trainingError(failure));
-      }
+      } else void autosave.flush();
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -213,7 +232,13 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
                 {data.passingPercent && <li>Passing score: {data.passingPercent}%</li>}
                 <li>{countLabel(data.attemptsRemaining, 'attempt')} remaining</li>
                 <li>Answer every question before final submission.</li>
+                <li>Your answers are saved as you go, so you can leave and continue later.</li>
               </ul>
+              {activeAttempt && !passed && (
+                <p role="status" className="mt-3 text-sm font-semibold text-brand-800">
+                  You have an attempt in progress with {data.savedAnswerCount ?? 0} of {questions.length} answers saved.
+                </p>
+              )}
               {passed ? (
                 <p className="mt-4 text-sm font-semibold text-success-800">You have already passed this assessment.</p>
               ) : data.attemptsRemaining > 0 || activeAttempt ? (
@@ -274,9 +299,12 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
                 <Button variant="secondary" disabled={position === 0} onClick={() => setPosition((value) => value - 1)}>
                   ← Previous question
                 </Button>
-                <span className="text-xs text-slate-600" aria-live="polite">
-                  {Object.keys(answers).length} of {questions.length} answered
-                </span>
+                <QuizSaveStatus
+                  answered={Object.keys(answers).length}
+                  total={questions.length}
+                  status={autosave.status}
+                  text={autosaveText}
+                />
                 {position < questions.length - 1 ? (
                   <Button variant="secondary" onClick={() => setPosition((value) => value + 1)}>
                     Next question →
@@ -316,13 +344,19 @@ export function EmployeeQuizPanel({ assignmentId, onCompleted }) {
                   </li>
                 ))}
               </ol>
-              <div className="mt-5 flex flex-wrap gap-3">
+              <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Button variant="secondary" onClick={() => setMode('taking')}>
                   Back to questions
                 </Button>
                 <Button disabled={busy || questions.some((q) => !answers[q.id])} onClick={() => setConfirm(true)}>
                   {busy ? 'Submitting…' : 'Submit assessment'}
                 </Button>
+                <QuizSaveStatus
+                  answered={Object.keys(answers).length}
+                  total={questions.length}
+                  status={autosave.status}
+                  text={autosaveText}
+                />
               </div>
               {questions.some((q) => !answers[q.id]) && (
                 <p role="status" className="mt-3 text-sm text-warning-900">

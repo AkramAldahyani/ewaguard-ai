@@ -12,6 +12,7 @@ import { AuditLogsPage } from './features/audit/AuditLogsPage.jsx';
 import { SecurityAnalyticsPage } from './features/analytics/SecurityAnalyticsPage.jsx';
 import { IncidentStatisticsPage } from './features/analytics/IncidentStatisticsPage.jsx';
 import { AwarenessAnalyticsPage } from './features/analytics/AwarenessAnalyticsPage.jsx';
+import { IncidentAwarenessPage } from './features/incident-awareness/IncidentAwarenessPage.jsx';
 import { FileAnalyzerPage } from './features/file/FileAnalyzerPage.jsx';
 import { UrlAnalyzerPage } from './features/url/UrlAnalyzerPage.jsx';
 import {
@@ -87,6 +88,7 @@ export function AppRoutes() {
             <Route path="admin/analytics/security" element={<SecurityAnalyticsPage />} />
             <Route path="admin/analytics/incidents" element={<IncidentStatisticsPage />} />
             <Route path="admin/analytics/awareness" element={<AwarenessAnalyticsPage />} />
+            <Route path="admin/incident-awareness" element={<IncidentAwarenessPage />} />
             <Route path="admin/incidents" element={<IncidentListPage admin />} />
             <Route path="admin/incidents/:id" element={<IncidentDetailPage admin />} />
             <Route path="admin/training" element={<AdminTrainingListPage />} />

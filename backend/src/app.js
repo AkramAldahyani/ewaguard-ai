@@ -10,6 +10,7 @@ import { createDashboardRouter } from './routes/dashboard.js';
 import { createAuditRouter } from './routes/audit.js';
 import { createSecurityAnalyticsRouter } from './routes/security-analytics.js';
 import { createAwarenessAnalyticsRouter } from './routes/awareness-analytics.js';
+import { createIncidentAwarenessRouter } from './routes/incident-awareness.js';
 import { createNotificationRouter } from './routes/notifications.js';
 import { createIncidentRouter } from './routes/incidents.js';
 import { createAnalysisEscalationRouter } from './routes/analysis-escalations.js';
@@ -64,7 +65,10 @@ export function createApp(config, dependencies = {}) {
   app.use('/api/auth/register', createRegistrationRouter({ database, config }));
   app.use('/api/admin/training', createTrainingRouter({ database, config, admin: true }));
   app.use('/api/training', createTrainingRouter({ database, config }));
-  app.use('/api/admin/monthly-quizzes', createMonthlyQuizRouter({ database, config, admin: true }));
+  app.use(
+    '/api/admin/monthly-quizzes',
+    createMonthlyQuizRouter({ database, config, admin: true, ...dependencies.monthlyQuizzes }),
+  );
   app.use('/api/monthly-quizzes', createMonthlyQuizRouter({ database, config }));
   app.use('/api/admin/certificates', createCertificateRouter({ database, config, admin: true }));
   app.use('/api/certificates', createCertificateRouter({ database, config }));
@@ -76,6 +80,7 @@ export function createApp(config, dependencies = {}) {
   app.use('/api/admin/audit', createAuditRouter({ database, config }));
   app.use('/api/admin/analytics', createSecurityAnalyticsRouter({ database, config }));
   app.use('/api/admin/analytics', createAwarenessAnalyticsRouter({ database, config }));
+  app.use('/api/admin/incident-awareness', createIncidentAwarenessRouter({ database, config }));
   app.use('/api/notifications', createNotificationRouter({ database, config }));
   app.use('/api/admin/incidents', createIncidentRouter({ database, config, admin: true }));
   app.use('/api/incidents', createIncidentRouter({ database, config }));

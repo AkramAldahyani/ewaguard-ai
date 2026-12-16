@@ -264,3 +264,14 @@ export function BackLink({ to, children }) {
     </Button>
   );
 }
+
+// Answered count plus the autosave state for an open quiz attempt (course and monthly quizzes).
+export function QuizSaveStatus({ answered, total, status, text }) {
+  const problem = status === 'error' || status === 'stopped';
+  return (
+    <span aria-live="polite" className={`text-xs ${problem ? 'font-semibold text-warning-900' : 'text-slate-600'}`}>
+      {answered} of {total} answered
+      {text[status] ? ` · ${text[status]}` : ''}
+    </span>
+  );
+}
