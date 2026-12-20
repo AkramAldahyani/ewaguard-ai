@@ -166,6 +166,62 @@ test('DNS fails closed for any private answer, or incomplete queries', async () 
   });
   assert.deepEqual(partial.addresses, []);
 });
+test('DNS falls back to the system resolver only when direct queries cannot answer', async () => {
+  const refused = {
+    resolve4: async () => {
+      throw { code: 'ECONNREFUSED' };
+    },
+    resolve6: async () => {
+      throw { code: 'ECONNREFUSED' };
+    },
+    cancel() {},
+  };
+  const system = (addresses) => async (_host, options) => {
+    assert.deepEqual(options, { all: true, verbatim: true });
+    return addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+  };
+  const resolved = await resolvePublicTarget('example.com', refused, system(['8.8.8.8', '2606:4700:4700::1111']));
+  assert.equal(resolved.evidence.status, 'RESOLVED');
+  assert.deepEqual(resolved.addresses, ['8.8.8.8', '2606:4700:4700::1111']);
+  // The fallback answer gets the same private-address check (SSRF protection).
+  await assert.rejects(resolvePublicTarget('example.com', refused, system(['8.8.8.8', '192.168.1.5'])), {
+    code: 'URL_TARGET_BLOCKED',
+  });
+  for (const code of ['ENOTFOUND', 'EAI_AGAIN']) {
+    const failed = await resolvePublicTarget('example.com', refused, async () => {
+      throw { code };
+    });
+    assert.equal(failed.evidence.status, 'UNAVAILABLE');
+    assert.deepEqual(failed.addresses, []);
+  }
+  // A clean "no such domain" answer is final; the system resolver is not asked again.
+  const missing = {
+    resolve4: async () => {
+      throw { code: 'ENOTFOUND' };
+    },
+    resolve6: async () => {
+      throw { code: 'ENOTFOUND' };
+    },
+    cancel() {},
+  };
+  const notFound = await resolvePublicTarget('example.com', missing, () => assert.fail('no fallback expected'));
+  assert.equal(notFound.evidence.status, 'UNAVAILABLE');
+  // A private address in a partial direct answer is blocked before any fallback.
+  await assert.rejects(
+    resolvePublicTarget(
+      'example.com',
+      {
+        resolve4: async () => ['10.0.0.1'],
+        resolve6: async () => {
+          throw { code: 'ETIMEOUT' };
+        },
+        cancel() {},
+      },
+      () => assert.fail('no fallback expected'),
+    ),
+    { code: 'URL_TARGET_BLOCKED' },
+  );
+});
 test('TLS expiry, hostname match, pinned IP, no application writes and port restriction', async () => {
   const cert = {
     valid_from: 'Jan 1 00:00:00 2020 GMT',
