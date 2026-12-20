@@ -193,8 +193,7 @@ ewaguard-ai/
 │   │   └── layouts/ pages/ context/ services/
 │   └── tests/             # component and flow tests
 ├── shared/                # policy shared by frontend and backend
-├── docs/                  # architecture, feature and security documentation
-└── AGENTS.md              # development and security rules
+└── docs/                  # architecture, feature and security documentation
 ```
 
 ## Getting started
@@ -326,8 +325,6 @@ Start with the [documentation index](docs/README.md), which lists every guide in
 | AI and RAG | [ai-assistant.md](docs/ai-assistant.md), [ai-tools-and-approvals.md](docs/ai-tools-and-approvals.md), [knowledge-base.md](docs/knowledge-base.md) |
 | Awareness | [training-and-quizzes.md](docs/training-and-quizzes.md), [training-courses.md](docs/training-courses.md), [community.md](docs/community.md), [analytics.md](docs/analytics.md) |
 | Privacy and quality | [password-security.md](docs/password-security.md), [disclaimers.md](docs/disclaimers.md), [privacy-and-retention.md](docs/privacy-and-retention.md), [testing-and-qa.md](docs/testing-and-qa.md) |
-
-Contributors and coding agents must follow the rules in [AGENTS.md](AGENTS.md).
 
 ## Limitations and future work
 

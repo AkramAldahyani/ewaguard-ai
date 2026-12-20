@@ -6,7 +6,7 @@ import { providerError } from '../ai/openai-adapter.js';
 import { createMonthlyQuizService, periodDate, windowInput } from './monthly-quiz-service.js';
 import { TrainingError, fail, fields, topics } from './training-policy.js';
 
-// AI drafting of a monthly quiz (AGENTS.md section 39): AI DRAFT -> ADMIN REVIEW -> ADMIN EDIT -> APPROVAL -> PUBLICATION.
+// AI drafting of a monthly quiz: AI DRAFT -> ADMIN REVIEW -> ADMIN EDIT -> APPROVAL -> PUBLICATION.
 // The model only proposes questions. The draft is stored as DRAFT with origin AI_DRAFT through the same validation as a
 // human-authored quiz, and the existing approve and publish steps (with an explicit review confirmation) stay manual.
 // Only the month, approved topic names and a question count are sent to the provider: no user, incident or company data.

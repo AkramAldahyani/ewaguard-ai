@@ -67,6 +67,5 @@ level, and the AI only explains the result in simple words.
 
 ## Other references
 
-- The project rules for developers and coding agents are in [`AGENTS.md`](../AGENTS.md).
 - The project overview, setup and screenshots are in the main [`README.md`](../README.md).
 - The YARA rule set is described in [`backend/security/yara/README.md`](../backend/security/yara/README.md).
